@@ -24,7 +24,7 @@ Expected lint result: 0 errors, and at most these warnings, all fine:
 
 ## New version
 
-On the Developer Hub, open Turnly, click **Upload New Version**, upload the zip, answer **No** to source code, and paste the release notes. Bump `version` in `manifest.json` first; Firefox Add-ons refuses a version it already has. Deploy the sync server before uploading when the release changes `server/`.
+On the Developer Hub, open Turnly, click **Upload New Version**, upload the zip and answer **No** to source code. On the confirmation page, click **Edit version** to add the release notes and the notes to reviewer below. Update the listing under **Edit Product Page** when the summary, description or privacy policy changed. Bump `version` in `manifest.json` first; Firefox Add-ons refuses a version it already has. Deploy the sync server before uploading when the release changes `server/`.
 
 ## Listing
 
@@ -70,7 +70,7 @@ On the Developer Hub, open Turnly, click **Upload New Version**, upload the zip,
 
 **Graphics:**
 
-- Icon: taken from `manifest.json`
+- Icon: upload `icons/icon-128.png` under **Images**; the listing doesn't take it from the package
 - Screenshots: the same ones used for the Chrome Web Store listing
 
 ## Notes to reviewer
@@ -81,4 +81,4 @@ On the Developer Hub, open Turnly, click **Upload New Version**, upload the zip,
 >
 > The innerHTML assignments in src/shadow.js and src/panel.js only receive static markup and icon constants defined in src/overlays.js and src/panel.js, plus the add-on's own src/styles.css. Participant names are always set with textContent.
 >
-> To test: join any Google Meet call (a second browser profile can join as another participant), click the Turnly toolbar button and turn on "Show Turnly here", then use the check button on a video tile or the Done button on the panel.
+> To test: join any Google Meet call (a second browser profile can join as another participant), click the Turnly toolbar button and turn on "Show Turnly here", then use the check button on a video tile or the Done button on the panel. Clicking the check of someone who is not the current speaker shows them as speaking now; clicking the current speaker's check marks them done.
