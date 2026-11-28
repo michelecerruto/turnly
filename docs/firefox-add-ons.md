@@ -22,6 +22,10 @@ Expected lint result: 0 errors, and at most these warnings, all fine:
 - **Compatibility:** Firefox only. Untick Firefox for Android.
 - **Source code:** No. The package has no build step, bundler, or minified code.
 
+## New version
+
+On the Developer Hub, open Turnly, click **Upload New Version**, upload the zip, answer **No** to source code, and paste the release notes. Bump `version` in `manifest.json` first; Firefox Add-ons refuses a version it already has. Deploy the sync server before uploading when the release changes `server/`.
+
 ## Listing
 
 **Name:** Turnly
@@ -30,14 +34,15 @@ Expected lint result: 0 errors, and at most these warnings, all fine:
 
 **Summary** (from `manifest.json`, max 250 characters):
 
-> Take turns in Google Meet stand-ups: tick off who already spoke and see who is up next.
+> Take turns in Google Meet stand-ups: see who is speaking and who is next, right on the video tiles.
 
 **Description:**
 
 > Every daily stand-up has the same pause: someone finishes, and nobody remembers who already went. Turnly keeps track for you, right on the video tiles in Google Meet.
 >
-> • Shared live: everyone in the meeting who has Turnly sees the same queue. Whoever finishes clicks Done, and every screen shows who is up next.
-> • Tick off speakers with the check button on each tile, or on their avatar in the People panel.
+> • Shared live: everyone in the meeting who has Turnly sees the same queue. Whoever finishes clicks Done, and every screen shows who is speaking now and who is next.
+> • Mark speakers with the check button on each tile, or on their avatar in the People panel.
+> • Someone speaks out of turn? One click on their tile shows them as speaking for everyone, and the queue stays as it was.
 > • Queue list: move people up or down for today, and choose who always goes first, last, or is skipped.
 > • Fair daily order: everyone else follows a shuffle that changes every day.
 > • Only where you want it: turn Turnly on per meeting from the toolbar button; a recurring stand-up keeps the setting.
@@ -45,7 +50,7 @@ Expected lint result: 0 errors, and at most these warnings, all fine:
 >
 > Works best when everyone in the stand-up installs it and turns it on for the meeting. Also available for Chrome.
 >
-> Private by design: Turnly runs only on meet.google.com, and names and meeting codes are hashed in your browser before anything is shared, so the sync server never sees them.
+> Private by design: Turnly runs only on meet.google.com, and names and meeting codes are hashed or encrypted in your browser before anything is shared, so the sync server can't read them.
 >
 > Turnly is open source: https://github.com/michelecerruto/turnly
 >
@@ -70,7 +75,7 @@ Expected lint result: 0 errors, and at most these warnings, all fine:
 
 ## Notes to reviewer
 
-> Turnly runs only on https://meet.google.com/* and requests only the storage permission. In meetings where the user turns it on, it opens a WebSocket to its sync server (wss://turnly.turnly-server.workers.dev, a Cloudflare Worker whose source is in server/ in the repository) to share the queue with other attendees. Participants and the meeting are sent only as SHA-256 hashes computed in the browser, declared as websiteContent and websiteActivity.
+> Turnly runs only on https://meet.google.com/* and requests only the storage permission. In meetings where the user turns it on, it opens a WebSocket to its sync server (wss://turnly.turnly-server.workers.dev, a Cloudflare Worker whose source is in server/ in the repository) to share the queue with other attendees. Participants and the meeting are sent as SHA-256 hashes computed in the browser, and participant names also encrypted (AES-GCM, key derived from the meeting code, which is never sent) so other attendees can show them; the server relays the encrypted names without storing them. This is declared as websiteContent and websiteActivity.
 >
 > src/content.js dynamically imports src/main.js because content scripts cannot be declared as ES modules; every imported file ships in the package.
 >

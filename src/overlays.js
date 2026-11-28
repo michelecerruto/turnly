@@ -14,7 +14,8 @@ const MARKUP = {
     <div class="overlay tile">
       <div class="veil"></div>
       ${TOGGLE_BUTTON}
-      <span class="up-next">Up next</span>
+      <span class="turn now">Now</span>
+      <span class="turn next">Next</span>
     </div>`,
   row: `<div class="overlay row">${TOGGLE_BUTTON}</div>`,
 };
@@ -28,15 +29,20 @@ const overlays = new Map();
  * @param {import('./participants.js').Participant[]} participants
  * @param {object} state
  * @param {(name: string) => boolean} state.isDone
- * @param {string} [state.nextName] name of who speaks next
- * @param {(name: string) => void} state.onToggle
+ * @param {string} [state.currentName] name of who is speaking now
+ * @param {string} [state.upcomingName] name of who speaks after them
+ * @param {(name: string) => void} state.onCheck someone's check was clicked, see `checkLabel`
  */
-export function renderOverlays(participants, { isDone, nextName, onToggle }) {
+export function renderOverlays(participants, { isDone, currentName, upcomingName, onCheck }) {
   const mounted = new Set();
   for (const participant of participants) {
     mounted.add(participant.mount);
-    const overlay = overlays.get(participant.mount) ?? createOverlay(participant, onToggle);
-    updateOverlay(overlay, participant, isDone(participant.name), participant.name === nextName);
+    const overlay = overlays.get(participant.mount) ?? createOverlay(participant, onCheck);
+    updateOverlay(overlay, participant, {
+      isDone: isDone(participant.name),
+      isCurrent: participant.name === currentName,
+      isUpcoming: participant.name === upcomingName,
+    });
   }
   for (const [mount, overlay] of overlays) {
     if (mounted.has(mount)) continue;
@@ -45,12 +51,17 @@ export function renderOverlays(participants, { isDone, nextName, onToggle }) {
   }
 }
 
+/** Whether Meet removed an overlay, or the tile it was in, since the last render. */
+export function hasLostOverlays() {
+  return [...overlays].some(([mount, { host }]) => host.parentElement !== mount || !host.isConnected);
+}
+
 export function clearOverlays() {
   for (const overlay of overlays.values()) overlay.host.remove();
   overlays.clear();
 }
 
-function createOverlay({ kind, mount }, onToggle) {
+function createOverlay({ kind, mount }, onCheck) {
   const host = document.createElement('turnly-overlay');
   host.style.cssText = 'position: absolute; inset: 0; pointer-events: none;';
   const root = attachStyledShadow(host, MARKUP[kind]);
@@ -60,19 +71,27 @@ function createOverlay({ kind, mount }, onToggle) {
   for (const type of ['pointerdown', 'mousedown', 'click']) {
     overlay.button.addEventListener(type, (event) => event.stopPropagation());
   }
-  overlay.button.addEventListener('click', () => onToggle(overlay.name));
+  overlay.button.addEventListener('click', () => onCheck(overlay.name));
   overlays.set(mount, overlay);
   return overlay;
 }
 
-function updateOverlay(overlay, { mount, name, hasVideo = false }, isDone, isNext) {
+function updateOverlay(overlay, { mount, name, hasVideo = false }, { isDone, isCurrent, isUpcoming }) {
   // Meet re-renders tiles and can drop foreign children; put the overlay back if so.
   if (overlay.host.parentElement !== mount) mount.append(overlay.host);
   overlay.name = name;
   overlay.el.classList.toggle('is-done', isDone);
-  overlay.el.classList.toggle('is-next', isNext);
+  overlay.el.classList.toggle('is-current', isCurrent);
+  overlay.el.classList.toggle('is-upcoming', isUpcoming);
   overlay.el.classList.toggle('has-video', hasVideo);
-  const title = isDone ? `Undo ${name}` : `Mark ${name} as done`;
+  const title = checkLabel(name, { isDone, isCurrent });
   if (overlay.button.title !== title) overlay.button.title = title;
   if (overlay.button.ariaPressed !== String(isDone)) overlay.button.ariaPressed = String(isDone);
+}
+
+/** What clicking a person's check does, see `clickPerson` in main.js. */
+export function checkLabel(name, { isDone, isCurrent }) {
+  if (isDone) return `Undo ${name}`;
+  if (isCurrent) return `Mark ${name} as done`;
+  return `Mark ${name} as speaking now`;
 }

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Turnly",
-  "version": "1.1.0",
-  "description": "Take turns in Google Meet stand-ups: tick off who already spoke and see who is up next.",
+  "version": "1.2.0",
+  "description": "Take turns in Google Meet stand-ups: see who is speaking and who is next, right on the video tiles.",
   "minimum_chrome_version": "121",
   "browser_specific_settings": {
     "gecko": {
