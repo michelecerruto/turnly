@@ -29,6 +29,21 @@ export function speakingOrder(participants, { seed, first, last, skip, manualOrd
   return { queue: [...head, ...ordered, ...tail], skipped };
 }
 
+/**
+ * Who speaks now: whoever was picked as speaking out of turn, otherwise the first person waiting.
+ * Who speaks next: the first other person waiting.
+ *
+ * @template {{ name: string }} T
+ * @param {T[]} queue
+ * @param {{ isDone: (name: string) => boolean, speaking: string | null }} turn
+ * @returns {{ current: T | undefined, upcoming: T | undefined }}
+ */
+export function whoseTurn(queue, { isDone, speaking }) {
+  const waiting = queue.filter((participant) => !isDone(participant.name));
+  const current = waiting.find((participant) => participant.name === speaking) ?? waiting[0];
+  return { current, upcoming: waiting.find((participant) => participant !== current) };
+}
+
 /** Returns `names` with the entry at `index` swapped with its neighbour `delta` steps away. */
 export function moveName(names, index, delta) {
   const target = index + delta;
@@ -39,19 +54,36 @@ export function moveName(names, index, delta) {
 }
 
 /**
- * People in `manualOrder` take its positions. Anyone else, such as a late joiner, goes just
- * before the next person who follows them in the shuffled order.
+ * Adds to `order` the entries only `previous` has, such as people who left for a moment, each
+ * right after the entry it used to follow.
  */
+export function mergeOrder(order, previous) {
+  const merged = [...order];
+  previous.forEach((entry, index) => {
+    if (!merged.includes(entry)) merged.splice(merged.indexOf(previous[index - 1]) + 1, 0, entry);
+  });
+  return merged;
+}
+
+/**
+ * `manualOrder` with everyone in `order` given a place. Marking someone done fixes the order this
+ * way, so people who join later go after everyone already waiting. Returns `manualOrder` itself
+ * when everyone already has a place.
+ *
+ * @param {string[]} order
+ * @param {string[] | null} manualOrder
+ */
+export function withEveryonePlaced(order, manualOrder) {
+  if (manualOrder && order.every((entry) => manualOrder.includes(entry))) return manualOrder;
+  return mergeOrder(order, manualOrder ?? []);
+}
+
+/** People in `manualOrder` take its positions; late joiners never go before someone waiting. */
 function applyManualOrder(shuffled, manualOrder) {
   const position = new Map(manualOrder.map((name, index) => [name, index]));
   const isPlaced = (participant) => position.has(participant.name);
-  const queue = shuffled.filter(isPlaced).sort((a, b) => position.get(a.name) - position.get(b.name));
-  shuffled.forEach((participant, index) => {
-    if (isPlaced(participant)) return;
-    const following = shuffled.slice(index + 1).find(isPlaced);
-    queue.splice(following ? queue.indexOf(following) : queue.length, 0, participant);
-  });
-  return queue;
+  const placed = shuffled.filter(isPlaced).sort((a, b) => position.get(a.name) - position.get(b.name));
+  return [...placed, ...shuffled.filter((participant) => !isPlaced(participant))];
 }
 
 /** 32-bit FNV-1a hash of `seed:name`. */

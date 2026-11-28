@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { moveName, speakingOrder } from '../src/order.js';
+import { mergeOrder, moveName, speakingOrder, whoseTurn, withEveryonePlaced } from '../src/order.js';
 
 const NAMES = ['Aidan', 'Bernardo', 'Fabio', 'Michele', 'Simone', 'Valentina'];
 const people = (names) => names.map((name, index) => ({ id: `id-${index}`, name }));
@@ -56,11 +56,11 @@ describe('speakingOrder', () => {
     assert.deepEqual(order(people(NAMES), { manualOrder }).queue, manualOrder);
   });
 
-  it('places a late joiner where the shuffle puts them relative to the manual order', () => {
+  it('places a late joiner after everyone in the manual order', () => {
     const shuffled = order(people(NAMES)).queue;
     const lateJoiner = shuffled[2];
     const manualOrder = shuffled.filter((name) => name !== lateJoiner);
-    assert.deepEqual(order(people(NAMES), { manualOrder }).queue, shuffled);
+    assert.deepEqual(order(people(NAMES), { manualOrder }).queue, [...manualOrder, lateJoiner]);
   });
 
   it('keeps pinned people in place over the manual order', () => {
@@ -100,5 +100,57 @@ describe('moveName', () => {
   it('leaves the list unchanged at either end', () => {
     assert.deepEqual(moveName(['a', 'b'], 0, -1), ['a', 'b']);
     assert.deepEqual(moveName(['a', 'b'], 1, 1), ['a', 'b']);
+  });
+});
+
+describe('mergeOrder', () => {
+  it('keeps absent people after whoever they used to follow', () => {
+    assert.deepEqual(mergeOrder(['c', 'a', 'd'], ['a', 'b', 'c']), ['c', 'a', 'b', 'd']);
+    assert.deepEqual(mergeOrder(['b'], ['a', 'b']), ['a', 'b']);
+  });
+});
+
+describe('whoseTurn', () => {
+  const queue = people(['Ada', 'Bo', 'Cy', 'Di']);
+  const turn = (done, speaking) => {
+    const { current, upcoming } = whoseTurn(queue, { isDone: (name) => done.includes(name), speaking });
+    return [current?.name, upcoming?.name];
+  };
+
+  it('follows the queue, skipping people who are done', () => {
+    assert.deepEqual(turn(['Ada'], null), ['Bo', 'Cy']);
+  });
+
+  it('puts whoever speaks out of turn first, with the person due next after them', () => {
+    assert.deepEqual(turn(['Ada'], 'Di'), ['Di', 'Bo']);
+  });
+
+  it('ignores a speaker who is done or not in the queue', () => {
+    assert.deepEqual(turn(['Ada', 'Di'], 'Di'), ['Bo', 'Cy']);
+    assert.deepEqual(turn([], 'Zed'), ['Ada', 'Bo']);
+  });
+
+  it('has nobody next for the last person, and nobody at all once everyone is done', () => {
+    assert.deepEqual(turn(['Ada', 'Bo', 'Cy'], null), ['Di', undefined]);
+    assert.deepEqual(turn(['Ada', 'Bo', 'Cy', 'Di'], null), [undefined, undefined]);
+  });
+});
+
+describe('withEveryonePlaced', () => {
+  it('fixes the order on the first mark of the day', () => {
+    assert.deepEqual(withEveryonePlaced(['b', 'a', 'c'], null), ['b', 'a', 'c']);
+  });
+
+  it('returns the same order when everyone already has a place', () => {
+    const manualOrder = ['b', 'a', 'c'];
+    assert.equal(withEveryonePlaced(['a', 'c'], manualOrder), manualOrder);
+  });
+
+  it('places a late joiner after everyone already waiting', () => {
+    const fixed = withEveryonePlaced(['b', 'a', 'c'], null);
+    const lateJoiner = people(['a', 'b', 'c', 'd']);
+    const queue = order(lateJoiner, { manualOrder: fixed }).queue;
+    assert.deepEqual(queue, ['b', 'a', 'c', 'd']);
+    assert.deepEqual(withEveryonePlaced(queue, fixed), ['b', 'a', 'c', 'd']);
   });
 });

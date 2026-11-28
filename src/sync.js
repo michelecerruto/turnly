@@ -3,19 +3,26 @@
  * applied and saved locally first, changes made while offline are queued and sent, in order, once
  * the connection is back, and the server answers with the room state.
  */
+import { applyChange } from './room-state.js';
 
 const SERVER_URL = 'wss://turnly.turnly-server.workers.dev';
 const MAX_RETRY_MS = 30_000;
+/** A server that hasn't confirmed a change by then may never do so, and others' changes must show. */
+const CONFIRM_MS = 5000;
 
 /**
  * @param {string} roomId
  * @param {object} options
  * @param {() => import('./room-state.js').Change} options.hello sent first on every connection
  * @param {(state: import('./room-state.js').RoomState) => void} options.onState
+ * @param {(people: import('./roster.js').Sighting[]) => void} options.onSeen
+ * @param {() => void} options.onShareSeen someone connected and needs to know who is present
  */
-export function connectRoom(roomId, { hello, onState }) {
+export function connectRoom(roomId, { hello, onState, onSeen, onShareSeen }) {
   /** @type {import('./room-state.js').Change[]} */
   const pending = [];
+  /** Sent but not confirmed yet, so an earlier change's answer doesn't briefly undo them. */
+  let unconfirmed = [];
   /** @type {WebSocket | null} */
   let socket = null;
   let retryMs = 1000;
@@ -34,11 +41,13 @@ export function connectRoom(roomId, { hello, onState }) {
     socket.addEventListener('open', () => {
       retryMs = 1000;
       socket.send(JSON.stringify(hello()));
-      while (pending.length > 0) socket.send(JSON.stringify(pending.shift()));
+      while (pending.length > 0) transmit(pending.shift());
     });
     socket.addEventListener('message', (event) => {
       const message = JSON.parse(event.data);
-      if (message.type === 'state') onState(message.state);
+      if (message.type === 'state') onState(withOwnChanges(message));
+      if (message.type === 'shareSeen') onShareSeen();
+      if (message.type === 'seen') onSeen(message.people);
     });
     socket.addEventListener('close', retry);
   }
@@ -49,6 +58,17 @@ export function connectRoom(roomId, { hello, onState }) {
     retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
   }
 
+  function transmit(change) {
+    const id = crypto.randomUUID();
+    unconfirmed.push({ id, change, expires: Date.now() + CONFIRM_MS });
+    socket.send(JSON.stringify({ ...change, id }));
+  }
+
+  function withOwnChanges({ state, ack }) {
+    unconfirmed = unconfirmed.filter(({ id, expires }) => id !== ack && expires > Date.now());
+    return unconfirmed.map(({ change }) => change).reduce(applyChange, state);
+  }
+
   function isOpen() {
     return socket?.readyState === WebSocket.OPEN;
   }
@@ -57,8 +77,12 @@ export function connectRoom(roomId, { hello, onState }) {
   return {
     /** @param {import('./room-state.js').Change} change */
     send(change) {
-      if (isOpen()) socket.send(JSON.stringify(change));
+      if (isOpen()) transmit(change);
       else pending.push(change);
+    },
+    /** @param {import('./roster.js').Sighting[]} people */
+    sendSeen(people) {
+      if (isOpen()) socket.send(JSON.stringify({ type: 'seen', people }));
     },
     isConnected: isOpen,
     close() {
@@ -67,6 +91,11 @@ export function connectRoom(roomId, { hello, onState }) {
       socket?.close();
     },
   };
+}
+
+/** How a person is known to the server and in shared state: never by their name. */
+export function personToken(meeting, name) {
+  return sha256(`${meeting}\n${name}`);
 }
 
 /** Hex SHA-256 of `text`. Used for room ids and people, so the server never sees names. */

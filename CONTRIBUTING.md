@@ -27,21 +27,22 @@ src/
   meeting.js          The current meeting's state: offline copy, sync, names to hashed tokens
   room-state.js       Room state and the changes attendees make; shared with the server
   sync.js             WebSocket connection to the meeting's room, with offline queue
-  order.js            Speaking order: daily shuffle, first/last/skip rules, manual order
-  overlays.js         Check buttons, veil, and "Up next" border inside tiles and rows
+  roster.js           Who is present, including people only other attendees see; name encryption
+  order.js            Speaking order: daily shuffle, first/last/skip rules, manual order, whose turn it is
+  overlays.js         Check buttons, veil, and "Now"/"Next" labels inside tiles and rows
   panel.js            Floating bar and queue list: placement, dragging, fullscreen
   shadow.js           Loads the stylesheet once and creates styled shadow roots
   styles.css          All styles, scoped inside the shadow roots
 server/
   src/index.js        Cloudflare Worker and the Room Durable Object
   wrangler.toml       Worker configuration
-test/                 Unit tests for order.js and room-state.js (`node --test`)
+test/                 Unit tests for order.js, room-state.js, roster.js and sync.js (`node --test`)
 ```
 
 ## Principles
 
 - **No dependencies, no build step.** Plain ES modules that the browser runs as-is.
-- **Minimal permissions and data.** Only `storage`. Nothing readable leaves the browser: names and meeting codes are hashed before they reach the sync server. Changes that need more permissions or send more data need a strong reason.
+- **Minimal permissions and data.** Only `storage`. Nothing readable leaves the browser: names and meeting codes are hashed or encrypted before they reach the sync server. Changes that need more permissions or send more data need a strong reason.
 - **One source of truth for the room.** Every change to shared state goes through `applyChange` in `room-state.js`, which both the extension and the server run.
 - **Never restyle or move Meet's own elements.** Add decorations inside Shadow DOM, and stop event propagation where Meet would react to our clicks.
 - **Never put participant names into `innerHTML`.** Display names are chosen by other people; set them with `textContent`.
@@ -80,13 +81,17 @@ Meet can't be driven by automated tests reliably, so run `node --test`, then run
 - [ ] Offline (disconnect the network): marks still work, the dot turns grey, and they reach the others after reconnecting
 - [ ] Fresh server (`wrangler dev` with a new `--persist-to` folder): attendees keep their marks and rules, and the room is seeded from them
 - [ ] Marking and unmarking from a tile, and from the People panel (Contributors and Raised hands)
-- [ ] "Up next" border, label, and panel text follow the daily order
-- [ ] **Done** and <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> mark the next speaker; the shortcut does nothing while typing in the chat
+- [ ] "Now" border and label, "Next" label, and both panel lines follow the daily order; with one person left there is no "Next"
+- [ ] **Done** and <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> mark the current speaker; the shortcut does nothing while typing in the chat
+- [ ] Clicking someone waiting makes them "Now" on every screen, with the person due as "Next"; clicking another person moves it; **Done** marks them and "Now" goes back to the person due
 - [ ] Queue list: move up/down, Always first/last, Skip and Unskip
-- [ ] Reset, then Undo within five seconds
+- [ ] Reset from the queue list: Cancel keeps the marks, Reset clears them on every screen; closing the list closes the question
 - [ ] Resize the window, open and close side panels, switch layouts
-- [ ] Fullscreen: panel visible, Reset and dragging work
+- [ ] Fullscreen: panel visible, the queue list, Reset and dragging work
 - [ ] Drag the panel, double-click to snap back, reload and check the position is kept
+- [ ] Two layouts (one showing fewer tiles): both queues list everyone; someone who leaves disappears within about a minute
+- [ ] After the first mark, a late joiner goes after everyone waiting and doesn't change who is next
+- [ ] Done tiles don't flash when the active speaker changes
 - [ ] A participant leaves and rejoins: their mark is kept
 - [ ] Camera on: the tile is not dimmed when marked done
 - [ ] Meet menus and popups (Gemini, "More options") appear above the overlays

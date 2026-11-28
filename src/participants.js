@@ -38,6 +38,12 @@ export function scanParticipants() {
   return { tiles, rows };
 }
 
+/** @param {Node} node */
+export function containsParticipant(node) {
+  if (!(node instanceof Element)) return false;
+  return node.matches(PARTICIPANT_SELECTOR) || node.querySelector(PARTICIPANT_SELECTOR) !== null;
+}
+
 /** Keeps the first participant per `key`; tiles come before list rows, so tiles win. */
 export function uniqueBy(participants, key) {
   const seen = new Map();

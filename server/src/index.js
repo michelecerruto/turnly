@@ -6,7 +6,7 @@
  */
 import { DurableObject } from 'cloudflare:workers';
 
-import { applyChange, emptyState, isValidChange } from '../../src/room-state.js';
+import { applyChange, emptyState, isValidChange, isValidSightings } from '../../src/room-state.js';
 
 const ROOM_PATH = /^\/rooms\/([0-9a-f]{64})$/;
 const ALLOWED_ORIGINS = /^(https:\/\/meet\.google\.com|chrome-extension:\/\/[a-p]{32}|moz-extension:\/\/[0-9a-f-]{36})$/;
@@ -43,7 +43,14 @@ export class Room extends DurableObject {
     } catch {
       return;
     }
+    if (isValidSightings(change)) {
+      this.relay(socket, JSON.stringify({ type: 'seen', people: change.people }));
+      return;
+    }
     if (!isValidChange(change)) return;
+
+    // Asks everyone to repeat who they see, so a new attendee's queue is complete right away.
+    if (change.type === 'hello') this.relay(socket, JSON.stringify({ type: 'shareSeen' }));
 
     const stored = await this.ctx.storage.get('state');
     const next = applyChange(stored ?? change.state ?? emptyState(change.day ?? ''), change);
@@ -52,9 +59,16 @@ export class Room extends DurableObject {
       await this.ctx.storage.setAlarm(Date.now() + RETENTION_MS);
     }
 
-    const update = JSON.stringify({ type: 'state', state: next });
+    const update = JSON.stringify({ type: 'state', state: next, ack: change.id });
     if (change.type === 'hello' && next === stored) socket.send(update);
     else for (const peer of this.ctx.getWebSockets()) peer.send(update);
+  }
+
+  /** Who is in the meeting is passed on, never stored. */
+  relay(sender, message) {
+    for (const peer of this.ctx.getWebSockets()) {
+      if (peer !== sender) peer.send(message);
+    }
   }
 
   /** Forgets rooms nobody has changed for the retention period. */

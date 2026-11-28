@@ -4,16 +4,22 @@
  * - The room state (done marks and manual order for today, first/last/skip rules) is shared with
  *   every attendee through the sync server, and cached in `chrome.storage.local` so Turnly keeps
  *   working offline. People are identified by display name, the one thing every attendee sees
- *   the same, hashed with the meeting code so the server never sees a name.
+ *   the same, hashed with the meeting code so the server never sees a name. Who is present is
+ *   shared too, with encrypted names, and kept only in memory.
  * - Whether Turnly shows in a meeting is a personal choice, kept in `chrome.storage.sync`. Nothing
  *   is sent in meetings where it is off.
  */
+import { mergeOrder, withEveryonePlaced } from './order.js';
 import { applyChange, emptyState } from './room-state.js';
-import { connectRoom, sha256 } from './sync.js';
+import { createNameCipher, createRoster } from './roster.js';
+import { connectRoom, personToken, sha256 } from './sync.js';
 
 const ROOM_PREFIX = 'room:';
 const SETTINGS_PREFIX = 'meeting:';
 const LEGACY_PREFIX = 'turnly:';
+const SHARE_EVERY_MS = 10_000;
+/** Meet animates tiles in and out, so changes in who is visible come in bursts. */
+const SHARE_CHANGE_AFTER_MS = 1000;
 const MEETING_CODE = /^\/([a-z]{3}-[a-z]{4}-[a-z]{3})\b/;
 
 let meetingPath = null;
@@ -32,8 +38,12 @@ let tokens = new Map();
 let names = new Map();
 /** Names whose token is still being computed. */
 let hashing = new Set();
-/** Marks cleared by the last reset, until undone. */
-let resetMarks = null;
+let roster = createRoster();
+/** @type {Promise<Awaited<ReturnType<typeof createNameCipher>>> | null} */
+let cipher = null;
+/** @type {Map<string, Promise<string>>} display name → encrypted name */
+let encryptedNames = new Map();
+let lastShared = { at: 0, names: '' };
 
 /** Switches to the meeting at `pathname`. Cheap no-op while the path is unchanged. */
 export function syncMeeting(pathname) {
@@ -50,7 +60,10 @@ export function syncMeeting(pathname) {
   tokens = new Map();
   names = new Map();
   hashing = new Set();
-  resetMarks = null;
+  roster = createRoster();
+  cipher = code ? createNameCipher(code) : null;
+  encryptedNames = new Map();
+  lastShared = { at: 0, names: '' };
   if (code) load(code);
 }
 
@@ -92,7 +105,7 @@ export function prepare(displayNames) {
     if (hashing.has(name)) continue;
     hashing.add(name);
     const meeting = code;
-    sha256(`${meeting}\n${name}`).then((token) => {
+    personToken(meeting, name).then((token) => {
       if (code !== meeting) return;
       hashing.delete(name);
       tokens.set(name, token);
@@ -100,6 +113,55 @@ export function prepare(displayNames) {
     });
   }
   return ready;
+}
+
+/**
+ * Records and shares who this browser sees, and returns everyone present, including people only
+ * other attendees see. Call it once `prepare` is ready.
+ *
+ * @param {string[]} visibleNames
+ */
+export function updatePresence(visibleNames) {
+  const now = Date.now();
+  roster.see(visibleNames, now);
+  shareSightings(visibleNames, now);
+  return roster.present(now);
+}
+
+async function shareSightings(visibleNames, now) {
+  if (!isSynced() || visibleNames.length === 0) return;
+  const joined = [...visibleNames].sort().join('\n');
+  const wait = joined === lastShared.names ? SHARE_EVERY_MS : SHARE_CHANGE_AFTER_MS;
+  if (now - lastShared.at < wait) return;
+  lastShared = { at: now, names: joined };
+  const sharedRoom = room;
+  const people = await Promise.all(
+    visibleNames.map(async (name) => ({ person: tokens.get(name), name: await encryptName(name) })),
+  );
+  if (room === sharedRoom) sharedRoom.sendSeen(people);
+}
+
+function encryptName(name) {
+  if (!encryptedNames.has(name)) {
+    encryptedNames.set(name, cipher.then((ready) => ready.encrypt(name)));
+  }
+  return encryptedNames.get(name);
+}
+
+async function receiveSightings(people) {
+  const meeting = code;
+  const seen = await Promise.all(people.map((sighting) => sightedName(meeting, sighting)));
+  if (code === meeting) roster.see(seen.filter(Boolean), Date.now());
+}
+
+async function sightedName(meeting, sighting) {
+  const { person } = sighting;
+  if (names.has(person)) return names.get(person);
+  const name = await (await cipher).readSighting(sighting);
+  if (name === null || code !== meeting) return null;
+  tokens.set(name, person);
+  names.set(person, name);
+  return name;
 }
 
 /** @returns {Omit<import('./order.js').OrderRules, 'seed'>} rules in display names */
@@ -117,25 +179,33 @@ export function isDone(name) {
   return state.done.includes(tokens.get(name));
 }
 
+/** @returns {string | null} who was picked as speaking out of turn */
+export function speaking() {
+  return names.get(state.speaking) ?? null;
+}
+
 export function toggle(name) {
-  resetMarks = null;
   change({ type: 'mark', day, person: tokens.get(name), done: !isDone(name) });
 }
 
-export function reset() {
-  resetMarks = state.done;
-  change({ type: 'setDone', day, people: [] });
+export function setSpeaking(name) {
+  change({ type: 'setSpeaking', day, person: tokens.get(name) });
 }
 
-export function undoReset() {
-  if (!resetMarks) return;
-  change({ type: 'setDone', day, people: resetMarks });
-  resetMarks = null;
+export function reset() {
+  change({ type: 'setDone', day, people: [] });
 }
 
 /** @param {string[]} order everyone in the queue, in the order chosen for today */
 export function setManualOrder(order) {
-  change({ type: 'setOrder', day, order: order.map((name) => tokens.get(name)) });
+  const people = order.map((name) => tokens.get(name));
+  change({ type: 'setOrder', day, order: mergeOrder(people, state.manualOrder ?? []) });
+}
+
+/** @param {string[]} order everyone in the queue, see `withEveryonePlaced` */
+export function fixOrder(order) {
+  const fixed = withEveryonePlaced(order.map((name) => tokens.get(name)), state.manualOrder);
+  if (fixed !== state.manualOrder) change({ type: 'setOrder', day, order: fixed });
 }
 
 export function toggleFirst(name) {
@@ -205,7 +275,7 @@ async function load(meeting) {
 /** Turnly 1.0 saved today's marks as participant id → display name. */
 async function legacyDone(meeting, marks) {
   const legacyNames = Object.values(marks ?? {});
-  return Promise.all(legacyNames.map((name) => sha256(`${meeting}\n${name}`)));
+  return Promise.all(legacyNames.map((name) => personToken(meeting, name)));
 }
 
 /** Keeps other meetings' 1.0 marks from today, so they can still be carried over there. */
@@ -220,7 +290,14 @@ async function removeLegacyMarks(migratedKey) {
 function updateConnection() {
   const shouldConnect = loaded && enabled && roomId !== null;
   if (shouldConnect && !room) {
-    room = connectRoom(roomId, { hello: () => ({ type: 'hello', day, state }), onState: receiveState });
+    room = connectRoom(roomId, {
+      hello: () => ({ type: 'hello', day, state }),
+      onState: receiveState,
+      onSeen: receiveSightings,
+      onShareSeen: () => {
+        lastShared.at = 0;
+      },
+    });
   }
   if (!shouldConnect && room) {
     room.close();
